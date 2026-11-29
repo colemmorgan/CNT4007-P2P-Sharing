@@ -6,6 +6,7 @@ from file_manager import FileManager
 from logger import Logger
 from p2p_connection import Listener, create_p2p_connection
 from peer import PeerHandler
+from chocker import Chocker
 
 
 def accept_incoming_connections(listener, own_id, own_bitfield, logger, file_manager, state_lock, all_handlers, stop_event):

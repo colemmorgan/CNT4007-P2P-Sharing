@@ -55,3 +55,7 @@ class Bitfield:
             if (self.piece_mask[i] == False and neighbor.piece_mask[i] == True):
                 missing.append(i)
         return missing
+
+    # Check if we have all pieces
+    def is_complete(self) -> bool:
+        return all(self.piece_mask)

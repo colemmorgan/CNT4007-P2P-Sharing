@@ -22,6 +22,11 @@ class PeerHandler(threading.Thread):
         self.running = True
         self.peer_choking_me = True
         self.pending_piece = None
+        # do peers have interest
+        self.has_interest = False
+        self.is_choking = True
+        # bytes downloaded since last peer pick
+        self.bytes_downloaded = 0
 
     def run(self):
         try:
@@ -97,6 +102,9 @@ class PeerHandler(threading.Thread):
             self.logger.log_unchoked(self.target_peer_id)
             self.request_next_piece()
         elif message_type == MessageType.REQUEST:
+            # dont send any pieces while choking
+            if self.is_choking:
+                return
             piece_index = int_from_4_bytes(payload)
             if self.file_manager is not None:
                 with self.state_lock:
@@ -105,7 +113,6 @@ class PeerHandler(threading.Thread):
                     piece_data = self.file_manager.read_piece(piece_index)
                     piece_payload = int_to_4_bytes(piece_index) + piece_data
                     self.connection.send_data(MessageType.PIECE, piece_payload)
-
         elif message_type == MessageType.PIECE:
             piece_index = int_from_4_bytes(payload[:4])
             piece_data = payload[4:]
@@ -116,6 +123,7 @@ class PeerHandler(threading.Thread):
 
             with self.state_lock:
                 self.own_bitfield.set_has_piece(piece_index)
+                self.bytes_downloaded += len(piece_data)
                 current_count = self.own_bitfield.count()
                 total_pieces = self.own_bitfield.num_pieces
 
@@ -134,16 +142,12 @@ class PeerHandler(threading.Thread):
             if not self.peer_choking_me:
                 self.request_next_piece()
 
-
-
-    
-
         elif message_type == MessageType.INTERESTED:
             self.logger.log_received_interested(self.target_peer_id)
-
+            self.has_interest = True
         elif message_type == MessageType.NOT_INTERESTED:
             self.logger.log_received_not_interested(self.target_peer_id)
-
+            self.has_interest = False
 
     def check_interest(self):
 
@@ -158,3 +162,15 @@ class PeerHandler(threading.Thread):
             self.connection.send_data(MessageType.INTERESTED)
         else:
             self.connection.send_data(MessageType.NOT_INTERESTED)
+
+    # set chocking state and message peer update
+    def set_choke(self, choke: bool):
+        if choke == self.is_choking:
+            return
+        self.is_choking = choke
+        try:
+            # send chocke msg
+            self.connection.send_data(MessageType.CHOKE if choke else MessageType.UNCHOKE)
+        except Exception:
+            self.running = False
+        
