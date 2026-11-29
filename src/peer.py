@@ -1,21 +1,27 @@
 # Peer state, threading, messaging.
 
 import threading
-from message import MessageType
+from message import MessageType, int_from_4_bytes, int_to_4_bytes
 from bitfield import Bitfield
+import random
 
 class PeerHandler(threading.Thread):
-    def __init__(self, target_peer_id, connection, own_bitfield, logger, own_id):
+    def __init__(self, target_peer_id, connection, own_bitfield, logger, own_id, file_manager = None, state_lock=None, all_handlers=None):
         super().__init__()
         self.target_peer_id = target_peer_id
         self.connection = connection
         self.own_bitfield = own_bitfield
         self.logger = logger
         self.own_id = own_id
+        self.file_manager = file_manager
+        self.state_lock = state_lock if state_lock is not None else threading.Lock()
+        self.all_handlers = all_handlers if all_handlers is not None else []
 
         # initialize neighbor bitfield to none until its received from peer
         self.neighbor_bitfield = None
         self.running = True
+        self.peer_choking_me = True
+        self.pending_piece = None
 
     def run(self):
         try:
@@ -48,8 +54,21 @@ class PeerHandler(threading.Thread):
             self.running = False
         finally:
             self.connection.close()
+    def send_have(self, piece_index):
+        payload = int_to_4_bytes(piece_index)
+        self.connection.send_data(MessageType.HAVE, payload)
+    def request_next_piece(self):
+        if self.peer_choking_me or self.neighbor_bitfield is None:
+            return
+        if self.pending_piece is not None:
+            return
+        with self.state_lock:
+            missing_pieces = self.own_bitfield.missing_pieces(self.neighbor_bitfield)   
 
-
+        if len(missing_pieces) > 0:
+            chosen = random.choice(missing_pieces)
+            self.pending_piece = chosen
+            self.connection.send_data(MessageType.REQUEST, int_to_4_bytes(chosen))
     def handle_message(self, message_type, payload):
         
         #initial messages parsing
@@ -61,13 +80,59 @@ class PeerHandler(threading.Thread):
 
         elif message_type == MessageType.HAVE:
             # parse piece index and update neighbor bitfield then check interest
-            piece_index = int.from_bytes(payload, byteorder='big')
+            piece_index = int_from_4_bytes(payload)
             if self.neighbor_bitfield is not None:
                 self.neighbor_bitfield.set_has_piece(piece_index)
 
 
             self.logger.log_received_have(self.target_peer_id, piece_index)
             self.check_interest()
+
+        elif message_type == MessageType.CHOKE:
+            self.peer_choking_me = True
+            self.pending_piece = None
+            self.logger.log_choked(self.target_peer_id)
+        elif message_type == MessageType.UNCHOKE:
+            self.peer_choking_me = False
+            self.logger.log_unchoked(self.target_peer_id)
+            self.request_next_piece()
+        elif message_type == MessageType.REQUEST:
+            piece_index = int_from_4_bytes(payload)
+            if self.file_manager is not None:
+                with self.state_lock:
+                    has_it = self.own_bitfield.has_piece(piece_index)
+                if has_it:
+                    piece_data = self.file_manager.read_piece(piece_index)
+                    piece_payload = int_to_4_bytes(piece_index) + piece_data
+                    self.connection.send_data(MessageType.PIECE, piece_payload)
+
+        elif message_type == MessageType.PIECE:
+            piece_index = int_from_4_bytes(payload[:4])
+            piece_data = payload[4:]
+
+            # write the piece to file and update bitfield
+            if self.file_manager is not None:
+                self.file_manager.write_piece(piece_index, piece_data)
+
+            with self.state_lock:
+                self.own_bitfield.set_has_piece(piece_index)
+                current_count = self.own_bitfield.count()
+                total_pieces = self.own_bitfield.num_pieces
+
+            self.pending_piece = None
+            self.logger.log_downloaded_piece(self.target_peer_id, piece_index, current_count)
+            if current_count == total_pieces:
+                self.logger.log_download_complete()
+
+            for handler in self.all_handlers:
+                if handler is not self and handler.running:
+                    try:
+                        handler.send_have(piece_index)
+                    except Exception as e:
+                        pass
+
+            if not self.peer_choking_me:
+                self.request_next_piece()
 
 
 
@@ -85,8 +150,8 @@ class PeerHandler(threading.Thread):
         # cant check interest if we dont have neighbors bitfield
         if self.neighbor_bitfield is None:
             return
-
-        missing_pieces = self.own_bitfield.missing_pieces(self.neighbor_bitfield)
+        with self.state_lock:
+            missing_pieces = self.own_bitfield.missing_pieces(self.neighbor_bitfield)
 
         # if theres pieces needed, then interested, otherwise not interested
         if len(missing_pieces) > 0:
