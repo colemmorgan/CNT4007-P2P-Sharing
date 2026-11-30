@@ -6,7 +6,7 @@ from bitfield import Bitfield
 import random
 
 class PeerHandler(threading.Thread):
-    def __init__(self, target_peer_id, connection, own_bitfield, logger, own_id, file_manager = None, state_lock=None, all_handlers=None):
+    def __init__(self, target_peer_id, connection, own_bitfield, logger, own_id, file_manager = None, state_lock=None, all_handlers=None, peer_bitfields=None, stop_event=None):
         super().__init__()
         self.target_peer_id = target_peer_id
         self.connection = connection
@@ -16,6 +16,8 @@ class PeerHandler(threading.Thread):
         self.file_manager = file_manager
         self.state_lock = state_lock if state_lock is not None else threading.Lock()
         self.all_handlers = all_handlers if all_handlers is not None else []
+        self.peer_bitfields = peer_bitfields if peer_bitfields is not None else {}
+        self.stop_event = stop_event if stop_event is not None else threading.Event()
 
         # initialize neighbor bitfield to none until its received from peer
         self.neighbor_bitfield = None
@@ -44,7 +46,7 @@ class PeerHandler(threading.Thread):
                 bitfield_payload = self.own_bitfield.piece_mask_as_bytes()
                 self.connection.send_data(MessageType.BITFIELD, bitfield_payload)
             #main loop for listening
-            while self.running:
+            while self.running and (self.stop_event is None or not self.stop_event.is_set()):
                 message_type, payload = self.connection.receive_data()
                 self.handle_message(message_type, payload)
 
@@ -74,16 +76,25 @@ class PeerHandler(threading.Thread):
         #initial messages parsing
         if message_type == MessageType.BITFIELD:
             #parse and check interest
-            self.neighbor_bitfield = Bitfield.bitfield_from_bytes(payload, self.own_bitfield.num_pieces)
+            bitfield = Bitfield.bitfield_from_bytes(payload, self.own_bitfield.num_pieces)
+            with self.state_lock:
+                self.neighbor_bitfield = bitfield
+                if self.peer_bitfields is not None and self.target_peer_id is not None:
+                    self.peer_bitfields[self.target_peer_id] = bitfield
+        
             self.check_interest()
 
 
         elif message_type == MessageType.HAVE:
             # parse piece index and update neighbor bitfield then check interest
             piece_index = int_from_4_bytes(payload)
-            if self.neighbor_bitfield is not None:
+            with self.state_lock:
+                if self.neighbor_bitfield is None:
+                    self.neighbor_bitfield = Bitfield(self.own_bitfield.num_pieces)
                 self.neighbor_bitfield.set_has_piece(piece_index)
-
+                if self.peer_bitfields is not None and self.target_peer_id is not None:
+                    self.peer_bitfields[self.target_peer_id] = self.neighbor_bitfield
+           
 
             self.logger.log_received_have(self.target_peer_id, piece_index)
             self.check_interest()
