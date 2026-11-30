@@ -8,12 +8,12 @@ from p2p_connection import Listener, create_p2p_connection
 from peer import PeerHandler
 
 
-def accept_incoming_connections(listener, own_id, own_bitfield, logger, file_manager, state_lock, all_handlers, stop_event):
+def accept_incoming_connections(listener, own_id, own_bitfield, logger, file_manager, state_lock, all_handlers, stop_event, peer_bitfields):
     listener._server.settimeout(1.0) 
     while not stop_event.is_set():
         try:
             connection = listener.accept()
-            handler = PeerHandler(-1, connection, own_bitfield, logger, own_id, file_manager, state_lock, all_handlers)
+            handler = PeerHandler(-1, connection, own_bitfield, logger, own_id, file_manager, state_lock, all_handlers, peer_bitfields = peer_bitfields, stop_event = stop_event)
             with state_lock:
                 all_handlers.append(handler)
             handler.start()
@@ -23,6 +23,21 @@ def accept_incoming_connections(listener, own_id, own_bitfield, logger, file_man
             break
         except Exception as e:
                     continue
+
+def all_peers_have_file(peer_ids, own_id, own_bitfield, peer_bitfields, num_pieces, state_lock):
+    with state_lock:
+        if own_bitfield.count() < num_pieces:
+            return False
+        for procid in peer_ids:
+            if procid == own_id:
+                continue
+            peer_bitfield = peer_bitfields.get(procid)
+            if peer_bitfield is None or peer_bitfield.count() < num_pieces:
+                return False
+
+    return True
+
+
 
 def main() -> None:
     if len(sys.argv) < 2:
@@ -50,31 +65,46 @@ def main() -> None:
     handlers = []
     stop_event = threading.Event()
 
+    all_peer_ids = [peer_info.peer_id for peer_info in peer_info_list]
+    peer_bitfields = {peer_info.peer_id: Bitfield(common_cfg.num_pieces, has_pieces = peer_info.has_file) for peer_info in peer_info_list}
+    peer_bitfields[own_id] = own_bitfield
+    
     listener = Listener(own_info.listening_port)
-    accept_thread = threading.Thread(target=accept_incoming_connections, args=(listener, own_id, own_bitfield, logger, file_manager, state_lock, handlers, stop_event))
+    accept_thread = threading.Thread(target=accept_incoming_connections, args=(listener, own_id, own_bitfield, logger, file_manager, state_lock, handlers, stop_event, peer_bitfields))
     accept_thread.start()
 
     for peer_info in priority_peers:
         connection = create_p2p_connection(peer_info.host_name, peer_info.listening_port)
         logger.log_made_connection(peer_info.peer_id)
-        handler = PeerHandler(peer_info.peer_id, connection, own_bitfield, logger, own_id, file_manager, state_lock, handlers)
+        handler = PeerHandler(peer_info.peer_id, connection, own_bitfield, logger, own_id, file_manager, state_lock, handlers, peer_bitfields = peer_bitfields, stop_event = stop_event)
         with state_lock:
             handlers.append(handler)
         handler.start()
 
     try:
-        for handler in handlers:
-            handler.join()
+        while not stop_event.is_set():
+            if all_peers_have_file(all_peer_ids, own_id, own_bitfield, peer_bitfields, common_cfg.num_pieces, state_lock):
+                stop_event.wait(1.0)
+                stop_event.set()
+                break
+            stop_event.wait(1.0) 
+           
+        
     except KeyboardInterrupt:
-        pass
+        stop_event.set()
     finally:
         stop_event.set()
         listener.close()
-        for handler in handlers:
+        with state_lock:
+            current_handlers = list(handlers)
+        for handler in current_handlers:
             handler.running = False
             handler.connection.close()
-        for handler in handlers:
-            handler.join()
+        for handler in current_handlers:
+            handler.join(timeout= 2)
+        for h in list(logger.logger.handlers):
+            h.flush()
+            h.close()
 
 
 if __name__ == "__main__":
