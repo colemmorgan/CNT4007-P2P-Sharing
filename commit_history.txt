@@ -1,3 +1,4 @@
+* 6c478fc Remove logs from tracking, init readme
 *   612322c Merge pull request #2 from colemmorgan/feat/config-and-logging-base
 |\  
 | *   d9c0a84 fixing merge conflict

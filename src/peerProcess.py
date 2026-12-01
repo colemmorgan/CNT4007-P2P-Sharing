@@ -6,6 +6,7 @@ from file_manager import FileManager
 from logger import Logger
 from p2p_connection import Listener, create_p2p_connection
 from peer import PeerHandler
+from choker import Choker
 
 
 def accept_incoming_connections(listener, own_id, own_bitfield, logger, file_manager, state_lock, all_handlers, stop_event, peer_bitfields):
@@ -81,6 +82,9 @@ def main() -> None:
             handlers.append(handler)
         handler.start()
 
+    choker = Choker(cfg=common_cfg, logger=logger, stop_event=stop_event, handlers=handlers, state_lock=state_lock, own_bitfield=own_bitfield)
+    choker.start()
+
     try:
         while not stop_event.is_set():
             if all_peers_have_file(all_peer_ids, own_id, own_bitfield, peer_bitfields, common_cfg.num_pieces, state_lock):
@@ -94,6 +98,7 @@ def main() -> None:
         stop_event.set()
     finally:
         stop_event.set()
+        choker.join(timeout=2)
         listener.close()
         with state_lock:
             current_handlers = list(handlers)
