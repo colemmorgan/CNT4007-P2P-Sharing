@@ -158,13 +158,25 @@ class PeerHandler(threading.Thread):
                 self.file_manager.write_piece(piece_index, piece_data)
 
             with self.state_lock:
-                self.own_bitfield.set_has_piece(piece_index)
-                # remove from shared requested set
-                self.requested_pieces.discard(piece_index)
-                self.pending_piece = None
-                self.bytes_downloaded += len(piece_data)
+                # check if we already have piece and if it matches what we were expecting
+                # without causes demo to hang on duplicate piece received
+                has_piece = self.own_bitfield.has_piece(piece_index)
+                piece_pending = (self.pending_piece == piece_index)
+                if piece_pending:
+                    self.pending_piece = None
+                if not has_piece:
+                    self.own_bitfield.set_has_piece(piece_index)
+                    # remove from shared requested set
+                    self.requested_pieces.discard(piece_index)
+                    
+                    self.bytes_downloaded += len(piece_data)
                 current_count = self.own_bitfield.count()
                 total_pieces = self.own_bitfield.num_pieces
+            # catching duplicate recieved and request next
+            if has_piece:
+                if piece_pending and not self.peer_choking_me:
+                    self.request_next_piece()
+                return
 
             
             self.logger.log_downloaded_piece(self.target_peer_id, piece_index, current_count)
