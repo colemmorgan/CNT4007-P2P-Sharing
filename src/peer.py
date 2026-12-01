@@ -66,7 +66,8 @@ class PeerHandler(threading.Thread):
 
         #any errors or closes stops the running
         except Exception as e:
-            print(f"Error: {e}")
+            # hide error for demo to not show errors in console when peers disconnect
+            # print(f"Error: {e}")
             self.running = False
         finally:
             self.running = False
