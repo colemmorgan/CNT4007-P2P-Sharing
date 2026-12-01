@@ -9,12 +9,12 @@ from peer import PeerHandler
 from choker import Choker
 
 
-def accept_incoming_connections(listener, own_id, own_bitfield, logger, file_manager, state_lock, all_handlers, stop_event, peer_bitfields):
+def accept_incoming_connections(listener, own_id, own_bitfield, logger, file_manager, state_lock, all_handlers, stop_event, peer_bitfields, requested_pieces):
     listener._server.settimeout(1.0) 
     while not stop_event.is_set():
         try:
             connection = listener.accept()
-            handler = PeerHandler(-1, connection, own_bitfield, logger, own_id, file_manager, state_lock, all_handlers, peer_bitfields = peer_bitfields, stop_event = stop_event)
+            handler = PeerHandler(-1, connection, own_bitfield, logger, own_id, file_manager, state_lock, all_handlers, peer_bitfields = peer_bitfields, stop_event = stop_event, requested_pieces =requested_pieces)
             with state_lock:
                 all_handlers.append(handler)
             handler.start()
@@ -65,27 +65,28 @@ def main() -> None:
     state_lock = threading.Lock()
     handlers = []
     stop_event = threading.Event()
+    # indices of what is currently requested from a neighbor
+    requested_pieces = set()
 
     all_peer_ids = [peer_info.peer_id for peer_info in peer_info_list]
-    peer_bitfields = {peer_info.peer_id: Bitfield(common_cfg.num_pieces, has_pieces = peer_info.has_file) for peer_info in peer_info_list}
+    peer_bitfields = {peer_info.peer_id: Bitfield(common_cfg.num_pieces) for peer_info in peer_info_list}
     peer_bitfields[own_id] = own_bitfield
     
     listener = Listener(own_info.listening_port)
-    accept_thread = threading.Thread(target=accept_incoming_connections, args=(listener, own_id, own_bitfield, logger, file_manager, state_lock, handlers, stop_event, peer_bitfields))
+    accept_thread = threading.Thread(target=accept_incoming_connections, args=(listener, own_id, own_bitfield, logger, file_manager, state_lock, handlers, stop_event, peer_bitfields, requested_pieces))
     accept_thread.start()
 
-    for peer_info in priority_peers:
-        connection = create_p2p_connection(peer_info.host_name, peer_info.listening_port)
-        logger.log_made_connection(peer_info.peer_id)
-        handler = PeerHandler(peer_info.peer_id, connection, own_bitfield, logger, own_id, file_manager, state_lock, handlers, peer_bitfields = peer_bitfields, stop_event = stop_event)
-        with state_lock:
-            handlers.append(handler)
-        handler.start()
-
     choker = Choker(cfg=common_cfg, logger=logger, stop_event=stop_event, handlers=handlers, state_lock=state_lock, own_bitfield=own_bitfield)
-    choker.start()
-
     try:
+        for peer_info in priority_peers:
+            connection = create_p2p_connection(peer_info.host_name, peer_info.listening_port)
+            logger.log_made_connection(peer_info.peer_id)
+            handler = PeerHandler(peer_info.peer_id, connection, own_bitfield, logger, own_id, file_manager, state_lock, handlers, peer_bitfields = peer_bitfields, stop_event = stop_event, requested_pieces=requested_pieces)
+            with state_lock:
+                handlers.append(handler)
+            handler.start()
+
+        choker.start()
         while not stop_event.is_set():
             if all_peers_have_file(all_peer_ids, own_id, own_bitfield, peer_bitfields, common_cfg.num_pieces, state_lock):
                 stop_event.wait(1.0)

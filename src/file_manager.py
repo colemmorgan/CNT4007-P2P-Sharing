@@ -17,7 +17,7 @@ class FileManager:
         self.output_path = os.path.join(self.peer_dir, self.file_name)
 
         if self.has_file:
-            path_to_read = source_path if source_path else self.file_name
+            path_to_read = source_path if source_path else self.output_path
             self._load_existing_file(path_to_read)
 
     def _load_existing_file(self, path):
