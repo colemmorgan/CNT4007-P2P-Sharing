@@ -6,7 +6,7 @@ from file_manager import FileManager
 from logger import Logger
 from p2p_connection import Listener, create_p2p_connection
 from peer import PeerHandler
-from chocker import Chocker
+from choker import Choker
 
 
 def accept_incoming_connections(listener, own_id, own_bitfield, logger, file_manager, state_lock, all_handlers, stop_event):
@@ -63,6 +63,9 @@ def main() -> None:
             handlers.append(handler)
         handler.start()
 
+    choker = Choker(cfg=common_cfg, logger=logger, stop_event=stop_event, handlers=handlers, state_lock=state_lock, own_bitfield=own_bitfield)
+    choker.start()
+
     try:
         for handler in handlers:
             handler.join()
@@ -70,6 +73,7 @@ def main() -> None:
         pass
     finally:
         stop_event.set()
+        choker.join(timeout=2)
         listener.close()
         for handler in handlers:
             handler.running = False

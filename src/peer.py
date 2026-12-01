@@ -22,7 +22,7 @@ class PeerHandler(threading.Thread):
         self.running = True
         self.peer_choking_me = True
         self.pending_piece = None
-        # do peers have interest
+        # does peer have interest
         self.has_interest = False
         self.is_choking = True
         # bytes downloaded since last peer pick
@@ -169,7 +169,7 @@ class PeerHandler(threading.Thread):
             return
         self.is_choking = choke
         try:
-            # send chocke msg
+            # send choke msg
             self.connection.send_data(MessageType.CHOKE if choke else MessageType.UNCHOKE)
         except Exception:
             self.running = False
