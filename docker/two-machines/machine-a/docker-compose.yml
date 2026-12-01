@@ -1,0 +1,27 @@
+# Two-machine demo, start this one first
+# PeerInfo.cfg: peers on this machine by container name, peers on the other machine by LAN IP.
+
+x-peer: &peer
+  build:
+    context: ../../..
+    dockerfile: Dockerfile
+  image: p2p-peer
+  cap_add: [NET_ADMIN]           
+  working_dir: /project
+  volumes:
+    - ./:/project                 
+    - ../../../src:/project/src:ro
+
+services:
+  peer1001:
+    <<: *peer
+    ports: ["47501:47501"]
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 0 && exec python -u src/peerProcess.py 1001"
+  peer1002:
+    <<: *peer
+    ports: ["47502:47502"]
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 2 && exec python -u src/peerProcess.py 1002"
+  peer1003:
+    <<: *peer
+    ports: ["47503:47503"]
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 4 && exec python -u src/peerProcess.py 1003"

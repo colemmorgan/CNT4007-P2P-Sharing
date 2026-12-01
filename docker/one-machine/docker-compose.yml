@@ -1,0 +1,38 @@
+# docker script to run 6 peers on same device
+
+x-peer: &peer
+  build:
+    context: ../..
+    dockerfile: Dockerfile
+  image: p2p-peer
+  cap_add: [NET_ADMIN]            
+  working_dir: /project
+  volumes:
+    - ./:/project                
+    - ../../src:/project/src:ro 
+
+services:
+  peer1001:
+    <<: *peer
+    hostname: peer1001
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 0 && exec python -u src/peerProcess.py 1001"
+  peer1002:
+    <<: *peer
+    hostname: peer1002
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 2 && exec python -u src/peerProcess.py 1002"
+  peer1003:
+    <<: *peer
+    hostname: peer1003
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 4 && exec python -u src/peerProcess.py 1003"
+  peer1004:
+    <<: *peer
+    hostname: peer1004
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 6 && exec python -u src/peerProcess.py 1004"
+  peer1005:
+    <<: *peer
+    hostname: peer1005
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 8 && exec python -u src/peerProcess.py 1005"
+  peer1006:
+    <<: *peer
+    hostname: peer1006
+    command: sh -c "tc qdisc add dev eth0 root tbf rate ${RATE:-5mbit} burst 32kbit latency 400ms && sleep 10 && exec python -u src/peerProcess.py 1006"
